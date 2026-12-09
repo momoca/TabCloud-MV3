@@ -1,37 +1,48 @@
-chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (sender.id !== chrome.runtime.id || message.type !== 'restore') return;
-  restore(message).then(respond, error => respond({error: error.message}));
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (sender.id !== chrome.runtime.id || request.type !== 'restoreWindow') {
+    return;
+  }
+
+  restoreWindow(request).then(
+    result => sendResponse(result),
+    error => sendResponse({error: error.message})
+  );
   return true;
 });
 
-function canRestore(url) {
-  try {
-    return ['https:', 'http:', 'file:'].includes(new URL(url).protocol);
-  } catch {
-    return false;
+async function restoreWindow({tabs, openIn, windowId}) {
+  if (!Array.isArray(tabs) || tabs.length === 0) {
+    return {opened: 0, skipped: 0};
   }
-}
 
-async function restore({tabs, newWindow, windowId}) {
-  const eligible = tabs.filter(tab => canRestore(tab.url));
-  let placeholder;
-  if (newWindow && eligible.length) {
-    const window = await chrome.windows.create({url: 'about:blank'});
-    windowId = window.id;
-    placeholder = window.tabs?.[0]?.id;
+  let starterTabId;
+  if (openIn !== 'tab') {
+    const newWindow = await chrome.windows.create({url: 'about:blank'});
+    windowId = newWindow.id;
+    starterTabId = newWindow.tabs?.[0]?.id;
   }
+
   let opened = 0;
-  for (const tab of eligible) {
+  for (const tab of tabs) {
     try {
-      await chrome.tabs.create({windowId, url: tab.url, pinned: Boolean(tab.pinned), active: opened === 0});
-      opened++;
+      await chrome.tabs.create({
+        windowId,
+        url: tab.url,
+        pinned: Boolean(tab.pinned),
+        active: false
+      });
+      opened += 1;
     } catch {
-      // Some URLs are blocked by the browser or by local access settings.
+      // Edge can refuse to open restricted internal pages.
     }
   }
-  if (placeholder !== undefined) {
-    if (opened) await chrome.tabs.remove(placeholder);
-    else await chrome.windows.remove(windowId);
+
+  if (starterTabId !== undefined) {
+    if (opened > 0) {
+      await chrome.tabs.remove(starterTabId);
+    } else {
+      await chrome.windows.remove(windowId);
+    }
   }
   return {opened, skipped: tabs.length - opened};
 }

@@ -1,100 +1,417 @@
-const form = document.querySelector('#save');
-const windowPicker = document.querySelector('#window');
-const sessionName = document.querySelector('#name');
-const list = document.querySelector('#sessions');
-const status = document.querySelector('#status');
-const prefix = 'session:';
+$(function () {setTimeout(function () {
+	localStorage.openin = localStorage.openin || 'window';
+	localStorage.deleteconfirm = localStorage.deleteconfirm || 'yes';
 
-function action(label, run) {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.textContent = label;
-  button.addEventListener('click', () => perform(button, run));
-  return button;
-}
+	var escapeHtml = function (value) {
+		return String(value ?? '').replace(/[&<>"']/g, function (character) {
+			return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[character];
+		});
+	};
+	var faviconFor = function (url) {
+		return chrome.runtime.getURL('/_favicon/') + '?pageUrl=' + encodeURIComponent(url || '') + '&size=16';
+	};
 
-async function perform(button, run) {
-  button.disabled = true;
-  try {
-    await run();
-  } catch (error) {
-    status.textContent = error.message;
-  } finally {
-    button.disabled = false;
-  }
-}
+	// Protect against XSRF attacks
+	jQuery.ajaxSetup({
+		timeout: 12000,
+		error: function (xhr, status) {
+			if (status !== 'abort') {
+				$('#saved').prepend($('<div class="info"></div>').text('TabCloud request failed. Check your login or connection, then reopen this popup.'));
+			}
+		},
+		'beforeSend': function(xhr) {
+			xhr.setRequestHeader('X-XSRF-Protection', 'true');
+		}
+	})
+	
+	var getWindowName = function (name) {
+		var names = JSON.parse(localStorage.tempWindowNames || '{}')
+		return names[name];
+	};
+	var setWindowName = function (name, value) {
+		if (value.length == 0) {
+			value = 'Window';
+		}
+		var names = JSON.parse(localStorage.tempWindowNames || '{}')
+		names[name] = value;
+		localStorage.tempWindowNames = JSON.stringify(names);
+	};
+	var makeSortable = function () {
+		$(".tabs").sortable({
+			placeholder: 'tabplaceholder',
+			forcePlaceholderSize: true,
+			revert: 100,
+			connectWith: '.tabs',
+			scroll: false,
+			update: function (e, ui) {
+				var tab = $($(ui.item[0]).children()[0]).attr('id');
+				var oldWindow = $($(ui.item[0]).children()[0]).attr('windowid');
+				if ($(e.target).attr('id') === 'trash') {
+					// Dragged to trash
+					if (tab.substring(6,7) == 'l') {
+						chrome.tabs.remove(parseInt(tab.substring(7),10));
+					} else if (tab.substring(6,7) == 'r') {
+						// Remove from remote
+						// Remove from array
+						var data = TCWindows[oldWindow.substring(4)];
+						data.tabs.splice(tab.substring(7),1);
+						data.name = getWindowName(oldWindow);
+						// Send new array
+						$.post('https://chrometabcloud.appspot.com/update', {window: JSON.stringify(data), windowId: oldWindow.substring(4)});
+					}
+					$(ui.item[0]).detach();
+				} else {
+					// Dragged between windows
+					// Assume both local
+					var newWindow = $(e.target).parent().attr('id');
+					if (tab.substring(6,7) == 'l' && newWindow.substring(3,4) == 'l') {
+						// Local to local
+						
+						// Move tab
+						chrome.tabs.move(parseInt(tab.substring(7),10), {
+							windowId: parseInt(newWindow.substring(4),10),
+							index: $(ui.item[0]).index()
+						});
+						
+						// Update image
+						$($(ui.item[0]).children()[0]).attr('windowid', newWindow);
+					} else if (tab.substring(6,7) == 'l' && newWindow.substring(3,4) == 'r') {
+						// Local to remote
+						
+						// Add to remote
+						// Add to array
+						var data = TCWindows[newWindow.substring(4)];
+						data.tabs.splice($(ui.item[0]).index(),0,{
+							url: $($(ui.item[0]).children()[0]).attr('url'),
+							title: $($(ui.item[0]).children()[0]).attr('title'),
+							favicon: ($($(ui.item[0]).children()[0]).attr('src') != faviconFor($($(ui.item[0]).children()[0]).attr('url'))) ? $($(ui.item[0]).children()[0]).attr('src') : ''
+						});
+						data.name = getWindowName(newWindow);
+						// Send new array
+						$.post('https://chrometabcloud.appspot.com/update', {window: JSON.stringify(data), windowId: newWindow.substring(4)}, function () {
+							chrome.tabs.remove(parseInt(tab.substring(7),10));
+						});
+						
+						// Update image
+						$($(ui.item[0]).children()[0]).removeClass('tabimglocal').attr('id','tabimgr'+$(ui.item[0]).index()).attr('windowid', newWindow);
+						$.each($(ui.item[0]).parent().children(), function (i, e) {
+							$($(e).children()[0]).attr('id','tabimgr'+i);
+						});
+					
+					} else if (tab.substring(6,7) == 'r' && newWindow.substring(3,4) == 'l') {
+						// Remote to local
+						
+						// Add to local
+						chrome.tabs.create({
+							windowId: parseInt(newWindow.substring(4),10),
+							url: $($(ui.item[0]).children()[0]).attr('url'),
+							index: $(ui.item[0]).index(),
+							active: false
+						}, function (newTab) {
+							// Update image
+							$($(ui.item[0]).children()[0]).addClass('tabimglocal').attr('id','tabimgl'+newTab.id);
+						});
+						
+						// Remove from remote
+						// Remove from array
+						var data = TCWindows[oldWindow.substring(4)];
+						data.tabs.splice(tab.substring(7),1);
+						data.name = getWindowName(oldWindow);
+						// Send new array
+						$.post('https://chrometabcloud.appspot.com/update', {window: JSON.stringify(data), windowId: oldWindow.substring(4)});
+						
+						// Update image
+						$($(ui.item[0]).children()[0]).attr('windowid', newWindow);
+						
+						// Update remote ids
+						$.each($('#'+oldWindow).find('.tabs').children(), function (i, e) {
+							$($(e).children()[0]).attr('id','tabimgr'+i);
+						});
+					} else if (tab.substring(6,7) == 'r' && newWindow.substring(3,4) == 'r') {
+						// Remote to remote
+						
+						if (oldWindow === newWindow) {
+							// Move within window
+							// TODO
+						} else {
+							// Add to first window
+							// Add to array
+							var data = TCWindows[newWindow.substring(4)];
+							data.tabs.splice($(ui.item[0]).index(),0,{
+								url: $($(ui.item[0]).children()[0]).attr('url'),
+								title: $($(ui.item[0]).children()[0]).attr('title'),
+								favicon: ($($(ui.item[0]).children()[0]).attr('src') != faviconFor($($(ui.item[0]).children()[0]).attr('url'))) ? $($(ui.item[0]).children()[0]).attr('src') : ''
+							});
+							data.name = getWindowName(newWindow);
+							// Send new array
+							$.post('https://chrometabcloud.appspot.com/update', {window: JSON.stringify(data), windowId: newWindow.substring(4)});
 
-async function render() {
-  const stored = await chrome.storage.local.get(null);
-  const sessions = Object.entries(stored)
-    .filter(([key]) => key.startsWith(prefix))
-    .sort(([, a], [, b]) => b.createdAt - a.createdAt);
-  list.replaceChildren();
-  if (!sessions.length) {
-    const row = document.createElement('li');
-    row.textContent = 'No saved sessions yet.';
-    list.append(row);
-    return;
-  }
-  for (const [key, session] of sessions) {
-    const row = document.createElement('li');
-    const title = document.createElement('strong');
-    title.textContent = session.name;
-    const details = document.createElement('small');
-    details.textContent = session.tabs.length + ' tabs';
-    const actions = document.createElement('div');
-    actions.className = 'actions';
-    actions.append(action('New window', () => restore(session, true)),
-      action('This window', () => restore(session, false)),
-      action('Delete', async () => {
-        if (!confirm('Delete this saved session?')) return;
-        await chrome.storage.local.remove(key);
-        await render();
-        status.textContent = 'Session deleted.';
-      }));
-    row.append(title, details, actions);
-    list.append(row);
-  }
-}
+							// Remove from 2nd
+							// Remove from array
+							var data = TCWindows[oldWindow.substring(4)];
+							data.tabs.splice(tab.substring(7),1);
+							data.name = getWindowName(oldWindow);
+							// Send new array
+							$.post('https://chrometabcloud.appspot.com/update', {window: JSON.stringify(data), windowId: oldWindow.substring(4)});
+							// Update image
+							$($(ui.item[0]).children()[0]).attr('windowid', newWindow);
+							
+							// Update image
+							$($(ui.item[0]).children()[0]).attr('windowid', newWindow);
+							$.each($('#'+oldWindow).find('.tabs').children(), function (i, e) {
+								$($(e).children()[0]).attr('id','tabimgr'+i);
+							});
+							$.each($(ui.item[0]).parent().children(), function (i, e) {
+								$($(e).children()[0]).attr('id','tabimgr'+i);
+							});
+						}
+					}
+					$('.tabslocal').each(function (e) {
+						if ($(this).children().length === 0) {
+							$(this).parent().detach();
+						}
+					});
+				}
+			}
+		});
+		$("#saved").sortable({
+			revert: 100,
+			axis: 'y',
+			distance: 5,
+			containment: 'parent',
+			tolerance: 'pointer',
+			update: function (e, ui) {
+				$.post('https://chrometabcloud.appspot.com/move', { oldIndex: parseInt(ui.item[0].id.substring(4),10), newIndex: $('#saved > fieldset').index($(ui.item[0]))}, function () {
+					updateTabs();
+				});
+			}
+		});
+	};
+	chrome.windows.getAll({populate: true}, function (windows) {
+		windows.forEach(function (curWindow) {
+			if (getWindowName('winl'+curWindow.id) === undefined)
+				setWindowName('winl'+curWindow.id,'Click to name');
+			var winString = '<fieldset class="window" id="winl'+curWindow.id+'"><legend class="windowname">'+escapeHtml(getWindowName('winl'+curWindow.id))+'</legend><span class="right"><img class="windowclose" src="images/delete.png" title="Close window"><img class="windowsave" src="images/disk.png" title="Save window" /></span><div class="tabs tabslocal">';
+			curWindow.tabs.forEach(function (curTab) {
 
-async function restore(session, newWindow) {
-  const current = await chrome.windows.getCurrent();
-  const result = await chrome.runtime.sendMessage({
-    type: 'restore', tabs: session.tabs, windowId: current.id, newWindow
-  });
-  if (result.error) throw new Error(result.error);
-  status.textContent = 'Opened ' + result.opened + ' tabs. Skipped ' + result.skipped + '.';
-}
+				var favicon = (curTab.favIconUrl != '' && curTab.favIconUrl !== undefined) ? curTab.favIconUrl : faviconFor(curTab.url);
+				winString += '<div style="float: left"><img id="tabimgl'+curTab.id+'" windowid="winl'+curWindow.id+'" class="tabimg tabimglocal" url="'+escapeHtml(curTab.url)+'" src="'+escapeHtml(favicon)+'" title="'+escapeHtml(curTab.title)+'" /></div>';
+			});
+			winString += '</div></fieldset>';
+			$('#current').append(winString);
+		});
+		makeSortable();
+		updateScroll();
+	});
 
-form.addEventListener('submit', event => {
-  event.preventDefault();
-  perform(form.querySelector('button'), async () => {
-    const tabs = await chrome.tabs.query({windowId: Number(windowPicker.value)});
-    if (!tabs.length) throw new Error('Choose an open window with tabs.');
-    const createdAt = Date.now();
-    await chrome.storage.local.set({
-      [prefix + crypto.randomUUID()]: {
-        name: sessionName.value.trim() || new Date(createdAt).toLocaleString(),
-        createdAt,
-        tabs: tabs.map(({url, pendingUrl, pinned}) => ({url: pendingUrl || url || '', pinned}))
-      }
-    });
-    sessionName.value = '';
-    await render();
-    status.textContent = 'Window saved on this device.';
-  });
-});
+	$('.tabimg').live('mouseup', function (e) {
+		if (e.button === 1 || (e.button === 0 && e.ctrlKey === true)) {
+			chrome.tabs.create({
+				url: $(this).attr('url'),
+				active: false
+			});
+		}
+	});
+	
+	// Local options
+	
+	$('.tabimglocal').live('click', function (e) {
+		if (e.button === 0 && e.ctrlKey === false) {
+			var tabId = $(this).attr('id').substring(7);
+			chrome.tabs.update(parseInt(tabId,10), {active: true});
+		}
+	});
+	
+	$('.windowname').live('click', function (e) {
+		var windowId = $(this).parent().attr('id');
+		$(this).html('<input type="text" class="windowinput" value="'+escapeHtml(getWindowName(windowId))+'" />').removeClass('windowname');
+		$(this).find('input').focus();
+	});
+	
+	$('.windowinput').live('blur', function (e) {
+		var windowId = $(this).parent().parent().attr('id');
+		setWindowName(windowId, $(this).val());
+		$(this).parent().text(getWindowName(windowId)).addClass('windowname');
+		// Remote windows
+		if (windowId.substring(3,4) == 'r') {
+			var data = TCWindows[windowId.substring(4)];
+			data.name = getWindowName(windowId);
+			$.post('https://chrometabcloud.appspot.com/update', {window: JSON.stringify(data), windowId: windowId.substring(4)});
+		}
+	});
+	
+	$('.windowinput').live('keypress', function (e) {
+		if (e.which === 13) {
+			$(this).blur();
+		} else {
+			return true;
+		}
+		
+	})
+	
+	$('.windowsave').live('click', function (e) {
+		var windowId = parseInt($(this).parent().parent().attr('id').substring(4),10);
+		var img = this;
+		$(img).attr('src','images/arrow_refresh.png').removeClass('windowsave');
+		chrome.tabs.query({windowId: windowId}, function (tabs) {
+			var data = {};
+			if (getWindowName('winl'+windowId) == 'Click to name') {
+				var date = new Date();
+				var months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+				data.name = months[date.getMonth()]+' '+date.getDate()+', '+date.getFullYear()+' - '+date.toLocaleTimeString();
+			} else {
+				data.name = getWindowName('winl'+windowId);
+			}
+			data.tabs = [];
+			tabs.forEach(function (tab) {
+				data.tabs.push({
+					url: tab.url,
+					title: tab.title,
+					favicon: (tab.favIconUrl != '' && tab.favIconUrl !== undefined) ? tab.favIconUrl : '',
+					pinned: (tab.pinned) ? true : false
+				});
+			});
+			$.post('https://chrometabcloud.appspot.com/add', {window: JSON.stringify(data)}, function () { 
+				$(img).attr('src','images/accept.png');
+				$(img).attr('title','Window saved');
+				updateTabs();
+			});
+		});
+	});
+	
+	
+	$('.windowopen').live('click', function (e) {
+		var windowId = parseInt($(this).parent().parent().attr('id').substring(4),10);
+		chrome.windows.getCurrent().then(function (currentWindow) {
+			return chrome.runtime.sendMessage({
+				type: 'restoreWindow',
+				tabs: TCWindows[windowId].tabs,
+				openIn: localStorage.openin,
+				windowId: currentWindow.id
+			});
+		}).then(function (result) {
+			if (result.error) alert(result.error);
+			else if (result.skipped) alert('Edge could not open ' + result.skipped + ' saved tab(s).');
+		}).catch(function (error) {
+			alert(error.message);
+		});
+		
+	});
+	
+	$('.windowdelete').live('click', function (e) {
+		if (localStorage.deleteconfirm === 'yes') {
+			$(this).parent().html('<span class="confirm">Confirm: <img class="windowreallydelete" title="Delete window" src="images/delete.png" /></span>');
+		} else {
+			var windowId = parseInt($(this).parent().parent().attr('id').substring(4),10);
+			$(this).attr('src','images/arrow_refresh.png');
+			var self = this;
+			$.post('https://chrometabcloud.appspot.com/remove', {window: windowId}, function () {
+				updateTabs();
+			});
+		}
+	});
+	
+	$('.windowreallydelete').live('click', function (e) {
+		var windowId = parseInt($(this).parent().parent().parent().attr('id').substring(4),10);
+		$(this).attr('src','images/arrow_refresh.png');
+		var self = this;
+		$.post('https://chrometabcloud.appspot.com/remove', {window: windowId}, function () {
+			updateTabs();
+		});
+	});
+	
+	$('.windowclose').live('click', function (e) {
+		if (localStorage.deleteconfirm === 'yes') {
+			$(this).parent().html('<span class="confirm">Confirm: <img class="windowreallyclose" title="Close window" src="images/delete.png" /></span>');
+		} else {
+			var windowId = parseInt($(this).parent().parent().attr('id').substring(4),10);
+			chrome.windows.remove(windowId);
+			$(this).parent().parent().remove()
+		}
+	});
+	
+	$('.windowreallyclose').live('click', function (e) {
+		var windowId = parseInt($(this).parent().parent().parent().attr('id').substring(4),10);
+		chrome.windows.remove(windowId);
+		$(this).parent().parent().parent().remove()
+	});
+	
+	var setInfo = function (info) {
+		$('#saved').html('<div class="info">'+info+'</div>');
+		updateScroll();
+	}
+	
+	var TCWindows = [];
 
-async function start() {
-  const current = await chrome.windows.getCurrent();
-  const windows = await chrome.windows.getAll({populate: true, windowTypes: ['normal']});
-  for (const [index, window] of windows.filter(window => !window.incognito).entries()) {
-    const label = window.tabs.find(tab => tab.active)?.title || ('Window ' + (index + 1));
-    windowPicker.add(new Option(label + ' (' + window.tabs.length + ' tabs)', window.id,
-      false, window.id === current.id));
-  }
-  form.querySelector('button').disabled = !windowPicker.options.length;
-  await render();
-}
-
-start().catch(error => { status.textContent = error.message; });
+	var updateTabs = function () {
+		setInfo('Loading...');
+		$.get('https://chrometabcloud.appspot.com/tabcloud', function (data) {
+			if (data.status !== undefined) {
+				if (data.status == 'loggedin') {
+					if (data.windows.length == 0) {
+						setInfo('You haven\'t saved any windows yet!');	
+					} else {
+						$('#saved').html("");
+						TCWindows = data.windows;
+						var i = 0;
+						data.windows.forEach(function (curWindow) {
+							setWindowName('winr'+i,curWindow.name);
+							var winString = '<fieldset class="window" id="winr'+i+'"><legend class="windowname">'+escapeHtml(curWindow.name)+'</legend><span class="right"><img class="windowdelete" src="images/delete.png" title="Delete window"><img class="windowopen" src="images/add.png" title="Open window"></span><div class="tabs">';
+							var ti = 0;
+							curWindow.tabs.forEach(function (curTab) {
+								var favicon = (curTab.favicon != '' && curTab.favicon !== undefined) ? curTab.favicon : faviconFor(curTab.url);
+								winString += '<div style="float: left"><img id="tabimgr'+(ti++)+'" windowid="winr'+i+'" class="tabimg" src="'+escapeHtml(favicon)+'" url="'+escapeHtml(curTab.url)+'" title="'+escapeHtml(curTab.title)+'" /></div>';
+							});
+							winString += '</div></fieldset>';
+							$('#saved').append(winString);
+							i++;
+						});
+						makeSortable();
+						updateScroll();
+					}
+				} else {
+					setInfo('TabCloud requires you login to load your saved windows<br /><a target="_blank" href="https://chrometabcloud.appspot.com/login">Click here to login</a>');
+				}
+			} else {
+				setInfo('Server error, try again later.');
+			}
+		}, 'json');
+	}
+	setTimeout(updateTabs, 0);
+	
+	// Extra links
+	
+	$('#optionslink').click(function (e) {
+		chrome.tabs.create({
+			url: chrome.runtime.getURL('options.html')
+		});
+	});				
+	
+	$('#logoutlink').click(function (e) {
+		chrome.tabs.create({
+			url: 'https://chrometabcloud.appspot.com/logout'
+		});
+	});		
+	
+	// Tips
+	
+	$('#tips').innerfade({
+		speed: 'slow',
+		timeout: 4000,
+		type: 'random',
+		containerheight: '1em'
+	});
+	
+	var scroll = $('#scrollbar');
+	scroll.tinyscrollbar({
+		axis: 'y'
+	});
+	var updateScroll = function () {
+		$('.viewport').height(Math.min($('.overview').height(), 500));
+		scroll.update();
+	}
+	updateScroll();
+	
+	// Show body (hidden to make loading less horrible)
+	$('body').css('visibility','visible');
+},0)});
