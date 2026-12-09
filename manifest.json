@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "TabCloud Community Local",
+  "version": "1.18.0",
+  "description": "Save named browser windows on this device and restore their tabs in Microsoft Edge.",
+  "permissions": [
+    "tabs",
+    "storage"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": "icons/session128.png"
+  },
+  "icons": {
+    "16": "icons/session16.png",
+    "48": "icons/session48.png",
+    "128": "icons/session128.png"
+  }
+}

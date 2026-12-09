@@ -1,0 +1,12 @@
+:root {color-scheme: light dark; font: 14px system-ui, sans-serif}
+body {width: 340px; max-width: 90vw; margin: 0; padding: 16px}
+h1 {font-size: 18px; margin: 0 0 16px}
+h2 {font-size: 15px; margin: 20px 0 8px}
+form {display: grid; gap: 7px}
+input, select, button {font: inherit; padding: 6px; min-width: 0}
+ul {list-style: none; padding: 0; margin: 0}
+li {border-block-start: 1px solid GrayText; padding-block: 10px}
+strong {overflow-wrap: anywhere}
+small {display: block; margin: 4px 0}
+.actions {display: flex; flex-wrap: wrap; gap: 6px}
+#status:empty {display: none}

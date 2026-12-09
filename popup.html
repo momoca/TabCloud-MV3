@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TabCloud Community Local</title>
+  <link rel="stylesheet" href="popup.css">
+  <script src="popup.js" defer></script>
+</head>
+<body>
+  <h1>TabCloud Community Local</h1>
+  <form id="save">
+    <label for="window">Window to save</label>
+    <select id="window" required></select>
+    <label for="name">Session name</label>
+    <input id="name" maxlength="100" placeholder="Optional">
+    <button>Save window</button>
+  </form>
+  <h2>Saved sessions</h2>
+  <p id="status" role="status"></p>
+  <ul id="sessions"></ul>
+</body>
+</html>
